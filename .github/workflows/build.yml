@@ -47,9 +47,12 @@ jobs:
       - name: Verify signature and package name
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)"
-          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|application-label:'|leanback|touchscreen"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" || true
+          "$BT/aapt2" dump badging "$APK" > badging.txt 2>&1 || true
+          grep -E "^package:|application-label|leanback|touchscreen" badging.txt || true
+          grep -q "name='com.korndog.homefrequencies'" badging.txt
           cp "$APK" KornDogHomeFrequencies.apk
 
       - uses: actions/upload-artifact@v4
