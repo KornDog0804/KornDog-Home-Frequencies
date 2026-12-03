@@ -1,0 +1,71 @@
+name: Build signed APK and publish release
+
+# Every push to main builds a release APK, signs it with the SAME key every time, and replaces
+# KornDogHomeFrequencies.apk on the rolling "latest" release. The Downloader link never changes:
+#   https://github.com/${{ github.repository }}/releases/download/latest/KornDogHomeFrequencies.apk
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Show the signing key in use (should be identical on every build)
+        run: keytool -list -keystore signing/homefreq.keystore -storepass "$PW" -alias homefreq | head -3
+        env:
+          PW: 3ZBGx6HvPsVNEitZBHoAgGX3v8pk
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/signing/homefreq.keystore
+          KEYSTORE_PASSWORD: 3ZBGx6HvPsVNEitZBHoAgGX3v8pk
+          KEY_ALIAS: homefreq
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Verify signature and package name
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|application-label:'|leanback|touchscreen"
+          cp "$APK" KornDogHomeFrequencies.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KornDogHomeFrequencies
+          path: KornDogHomeFrequencies.apk
+
+      - name: Publish to the rolling "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Build ${{ github.run_number }} (version 1.0.${{ github.run_number }}), commit ${GITHUB_SHA::7}. Install with the Downloader code, or open this file on the TV or phone."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --notes "$NOTES" --latest
+          else
+            gh release create latest --title "KornDog Home Frequencies (latest)" --notes "$NOTES" --target "$GITHUB_SHA" --latest
+          fi
+          gh release upload latest KornDogHomeFrequencies.apk --clobber
+          echo "Downloader link: https://github.com/${{ github.repository }}/releases/download/latest/KornDogHomeFrequencies.apk" >> "$GITHUB_STEP_SUMMARY"
