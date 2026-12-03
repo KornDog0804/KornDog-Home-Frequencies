@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private boolean tv;
+    private boolean signingIn;   // true from the moment the sign-in page is opened until we are back on the radio
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable retryLoad = new Runnable() {
         @Override
@@ -129,6 +130,14 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();     // keep the YouTube sign-in
+                // Sign-in done: Google sends us on to youtube.com, so go straight back to the radio.
+                if (signingIn && url != null) {
+                    String host = Uri.parse(url).getHost();
+                    if (host != null && host.endsWith("youtube.com") && !url.contains("signin")) {
+                        signingIn = false;
+                        view.loadUrl(homeUrl());
+                    }
+                }
             }
 
             @Override
@@ -231,6 +240,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        CookieManager.getInstance().flush();             // write the login to disk whenever the app leaves the screen
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        CookieManager.getInstance().flush();
+        super.onStop();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         web.onResume();
@@ -261,11 +282,20 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** True when the YouTube/Google login cookies are present (the page shows "signed in" with this). */
+        @JavascriptInterface
+        public boolean isSignedIn() {
+            CookieManager cm = CookieManager.getInstance();
+            String c = (cm.getCookie("https://www.youtube.com") + ";" + cm.getCookie("https://accounts.google.com"));
+            return c.contains("SAPISID=") || c.contains("__Secure-3PSID=") || c.contains("SID=");
+        }
+
         @JavascriptInterface
         public void signIn() {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    signingIn = true;
                     if (web != null) web.loadUrl(SIGN_IN_URL);
                 }
             });
